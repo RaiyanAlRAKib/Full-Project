@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -5,14 +7,15 @@ import 'package:webview_flutter/webview_flutter.dart';
 import 'app_theme.dart';
 import 'payment_service.dart';
 
-/// Shows the SSLCommerz checkout page.
+/// Shows the ShurjoPay checkout page.
 ///
 /// - Android / iOS: the checkout opens inside the app (WebView). When the
 ///   gateway finishes it redirects to our callback URL, which we spot here.
 /// - Web (Chrome): WebView does not exist there, so the checkout opens in a
-///   new browser tab and the student comes back and taps "I have paid".
+///   new browser tab. This page checks the payment every few seconds and also
+///   has an "I have paid" button.
 ///
-/// In both cases the server verifies the payment with SSLCommerz before the
+/// In both cases the server verifies the payment with ShurjoPay before the
 /// course unlocks. Pops with a [PaymentResult].
 class PaymentGatewayPage extends StatefulWidget {
   final PaymentStart start;
@@ -31,14 +34,27 @@ class _PaymentGatewayPageState extends State<PaymentGatewayPage> {
   bool _handled = false;
   bool _openedInTab = false;
 
+  // Web only: automatic status check.
+  Timer? _pollTimer;
+  bool _polling = false;
+  int _pollCount = 0;
+  static const _maxPolls = 120; // 120 x 5 s = 10 minutes
+
   @override
   void initState() {
     super.initState();
     if (kIsWeb) {
       _openCheckoutTab();
+      _startPolling();
     } else {
       _setUpWebView();
     }
+  }
+
+  @override
+  void dispose() {
+    _pollTimer?.cancel();
+    super.dispose();
   }
 
   // ---------------------------------------------------------------- WEB ----
@@ -51,11 +67,46 @@ class _PaymentGatewayPageState extends State<PaymentGatewayPage> {
     if (mounted) setState(() => _openedInTab = ok);
   }
 
+  void _startPolling() {
+    _pollTimer?.cancel();
+    _pollCount = 0;
+    _pollTimer = Timer.periodic(const Duration(seconds: 5), (_) => _pollOnce());
+  }
+
+  Future<void> _pollOnce() async {
+    if (_polling || _confirming || _handled) return;
+    _pollCount++;
+    if (_pollCount > _maxPolls) {
+      _pollTimer?.cancel();
+      return;
+    }
+    _polling = true;
+    try {
+      final result = await _paymentService.confirmPayment(widget.start.paymentId!);
+      if (result.outcome == PaymentOutcome.success ||
+          result.outcome == PaymentOutcome.failed) {
+        _finish(result);
+      }
+    } catch (_) {
+      // Ignore: the next check will try again.
+    } finally {
+      _polling = false;
+    }
+  }
+
   Future<void> _confirmFromWeb() async {
     if (_confirming) return;
     setState(() => _confirming = true);
     try {
       final result = await _paymentService.confirmPayment(widget.start.paymentId!);
+      if (result.outcome == PaymentOutcome.pending) {
+        if (mounted) setState(() => _confirming = false);
+        _showMessage(
+          'We have not received your payment yet. If you just paid, wait a few '
+          'seconds and try again.',
+        );
+        return;
+      }
       _finish(result);
     } on PaymentException catch (e) {
       if (mounted) setState(() => _confirming = false);
@@ -89,11 +140,12 @@ class _PaymentGatewayPageState extends State<PaymentGatewayPage> {
               const SizedBox(height: 10),
               Text(
                 _openedInTab
-                    ? 'The SSLCommerz checkout page opened in a new tab. '
-                        'Finish the payment there, then come back to this tab '
-                        'and tap the button below.\n\n'
+                    ? 'The ShurjoPay checkout page opened in a new tab. '
+                        'Finish the payment there. This page checks your '
+                        'payment automatically, or you can tap the button '
+                        'below after paying.\n\n'
                         '(After paying, the new tab may show a short message. '
-                        'You can ignore it and close that tab.)'
+                        'You can close that tab.)'
                     : 'Your browser blocked the checkout tab. Tap "Open checkout" '
                         'to try again.',
                 textAlign: TextAlign.center,
@@ -176,21 +228,25 @@ class _PaymentGatewayPageState extends State<PaymentGatewayPage> {
     if (_handled) return;
     _handled = true;
 
-    final result = uri.queryParameters['result'];
-    if (result == 'cancel') {
+    // Our callback URLs look like .../shurjopay-payment/return or .../cancel
+    final last = uri.pathSegments.isEmpty ? '' : uri.pathSegments.last;
+    if (last == 'cancel') {
       _finish(const PaymentResult(PaymentOutcome.cancelled));
-      return;
-    }
-    if (result != 'success') {
-      _finish(const PaymentResult(
-          PaymentOutcome.failed, 'Payment failed. Please try again.'));
       return;
     }
 
     if (mounted) setState(() => _confirming = true);
     try {
-      final tranId = uri.queryParameters['tran_id'] ?? widget.start.paymentId!;
-      final result = await _paymentService.confirmPayment(tranId);
+      final orderId = uri.queryParameters['order_id'] ?? widget.start.paymentId!;
+      final result = await _paymentService.confirmPayment(orderId);
+      if (result.outcome == PaymentOutcome.pending) {
+        _finish(const PaymentResult(
+          PaymentOutcome.failed,
+          'Payment was not completed. If money was deducted, check My Courses '
+          'in a few minutes or contact support.',
+        ));
+        return;
+      }
       _finish(result);
     } on PaymentException catch (e) {
       _finish(PaymentResult(PaymentOutcome.failed, e.message));
@@ -206,7 +262,9 @@ class _PaymentGatewayPageState extends State<PaymentGatewayPage> {
   // ------------------------------------------------------------- COMMON ----
 
   void _finish(PaymentResult result) {
-    if (!mounted) return;
+    if (!mounted || _handled && result.outcome == PaymentOutcome.pending) return;
+    _handled = true;
+    _pollTimer?.cancel();
     Navigator.pop(context, result);
   }
 

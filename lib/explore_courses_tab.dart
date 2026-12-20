@@ -4,7 +4,7 @@ import 'course_overview_page.dart';
 import 'models/course.dart';
 import 'student_course_page.dart';
 import 'student_course_service.dart';
-import 'widgets/course_card.dart';
+import 'widgets/course_tile.dart';
 
 class ExploreCoursesTab extends StatefulWidget {
   /// Bumped whenever the student's enrollments change (e.g. after a purchase).
@@ -87,69 +87,39 @@ class _ExploreCoursesTabState extends State<ExploreCoursesTab> {
         .toList();
   }
 
-  Widget _message(IconData icon, String text, {VoidCallback? onRetry}) {
-    return ListView(
-      physics: const AlwaysScrollableScrollPhysics(),
-      children: [
-        const SizedBox(height: 80),
-        Icon(icon, size: 56, color: AppColors.textMuted),
-        const SizedBox(height: 12),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 32),
-          child: Text(
-            text,
-            textAlign: TextAlign.center,
-            style: TextStyle(color: AppColors.textMuted),
-          ),
-        ),
-        if (onRetry != null)
-          Center(
-            child: TextButton(onPressed: onRetry, child: const Text('Try again')),
-          ),
-      ],
-    );
+  String _countText(int shown) {
+    final label = '$shown course${shown == 1 ? '' : 's'}';
+    if (_query.trim().isEmpty) return '$label from independent teachers';
+    return '$label found for "${_query.trim()}"';
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final courses = _filtered;
-
-    Widget body;
-    if (_isLoading) {
-      body = const Center(child: CircularProgressIndicator());
-    } else if (_error != null) {
-      body = _message(Icons.wifi_off_outlined, _error!, onRetry: _load);
-    } else if (courses.isEmpty) {
-      body = _message(
-        Icons.search_off_outlined,
-        _query.isEmpty ? 'No courses available yet' : 'No courses match "$_query"',
-      );
-    } else {
-      body = ListView.builder(
-        physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-        itemCount: courses.length,
-        itemBuilder: (context, index) {
-          final course = courses[index];
-          return CourseCard(
-            course: course,
-            isEnrolled: _enrolledIds.contains(course.id),
-            onTap: () => _openCourse(course),
-          );
-        },
-      );
-    }
-
-    return Column(
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-          child: TextField(
+  Widget _header(double hPad, bool large) {
+    final showCount = !_isLoading && _error == null;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(hPad, large ? 28 : 18, hPad, 18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Find your next course',
+            style: TextStyle(
+              fontSize: large ? 30 : 24,
+              fontWeight: FontWeight.w800,
+              letterSpacing: -0.6,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            showCount ? _countText(_filtered.length) : 'Learn live or at your own pace.',
+            style: const TextStyle(color: AppColors.textMuted, fontSize: 14.5),
+          ),
+          const SizedBox(height: 16),
+          TextField(
             controller: _searchController,
             onChanged: (value) => setState(() => _query = value),
             textInputAction: TextInputAction.search,
             decoration: InputDecoration(
-              hintText: 'Search courses',
+              hintText: 'Search by title or topic',
               prefixIcon: const Icon(Icons.search),
               suffixIcon: _query.isEmpty
                   ? null
@@ -162,11 +132,141 @@ class _ExploreCoursesTabState extends State<ExploreCoursesTab> {
                     ),
             ),
           ),
-        ),
-        Expanded(
-          child: RefreshIndicator(onRefresh: _load, child: body),
-        ),
-      ],
+        ],
+      ),
+    );
+  }
+
+  Widget _stateMessage(IconData icon, String title, String subtitle, {VoidCallback? onRetry}) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(32, 48, 32, 32),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 68,
+            height: 68,
+            decoration: BoxDecoration(
+              color: AppColors.primary.withValues(alpha: 0.1),
+              shape: BoxShape.circle,
+            ),
+            child: Icon(icon, size: 30, color: AppColors.primary),
+          ),
+          const SizedBox(height: 16),
+          Text(
+            title,
+            textAlign: TextAlign.center,
+            style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            subtitle,
+            textAlign: TextAlign.center,
+            style: const TextStyle(color: AppColors.textMuted),
+          ),
+          if (onRetry != null) ...[
+            const SizedBox(height: 12),
+            OutlinedButton(onPressed: onRetry, child: const Text('Try again')),
+          ],
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final courses = _filtered;
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth;
+        final contentWidth = width > 1100 ? 1100.0 : width;
+        final hPad = contentWidth >= 600 ? 24.0 : 16.0;
+        final useGrid = contentWidth >= 600;
+
+        final slivers = <Widget>[
+          SliverToBoxAdapter(child: _header(hPad, useGrid)),
+        ];
+
+        if (_isLoading) {
+          slivers.add(const SliverFillRemaining(
+            hasScrollBody: false,
+            child: Padding(
+              padding: EdgeInsets.only(top: 80),
+              child: Center(child: CircularProgressIndicator()),
+            ),
+          ));
+        } else if (_error != null) {
+          slivers.add(SliverToBoxAdapter(
+            child: _stateMessage(
+              Icons.wifi_off_outlined,
+              'No connection',
+              _error!,
+              onRetry: _load,
+            ),
+          ));
+        } else if (courses.isEmpty) {
+          slivers.add(SliverToBoxAdapter(
+            child: _query.isEmpty
+                ? _stateMessage(
+                    Icons.menu_book_outlined,
+                    'No courses yet',
+                    'New courses will show up here as teachers publish them.',
+                  )
+                : _stateMessage(
+                    Icons.search_off_outlined,
+                    'No matches',
+                    'Nothing matched "$_query". Try a different word.',
+                  ),
+          ));
+        } else {
+          Widget tile(int index) {
+            final course = courses[index];
+            return CourseTile(
+              course: course,
+              isEnrolled: _enrolledIds.contains(course.id),
+              compact: !useGrid,
+              onTap: () => _openCourse(course),
+            );
+          }
+
+          slivers.add(SliverPadding(
+            padding: EdgeInsets.fromLTRB(hPad, 0, hPad, 28),
+            sliver: useGrid
+                ? SliverGrid(
+                    gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                      maxCrossAxisExtent: 360,
+                      mainAxisExtent: 300,
+                      mainAxisSpacing: 18,
+                      crossAxisSpacing: 18,
+                    ),
+                    delegate: SliverChildBuilderDelegate(
+                      (context, index) => tile(index),
+                      childCount: courses.length,
+                    ),
+                  )
+                : SliverList.separated(
+                    itemCount: courses.length,
+                    separatorBuilder: (_, __) => const SizedBox(height: 12),
+                    itemBuilder: (context, index) => tile(index),
+                  ),
+          ));
+        }
+
+        return RefreshIndicator(
+          onRefresh: _load,
+          child: Align(
+            alignment: Alignment.topCenter,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 1100),
+              child: CustomScrollView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                slivers: slivers,
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 }

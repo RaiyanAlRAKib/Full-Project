@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
+
 import 'app_theme.dart';
 import 'assignment_service.dart';
 import 'course_service.dart';
@@ -9,16 +10,18 @@ import 'models/assignment.dart';
 import 'models/assignment_submission.dart';
 import 'models/course.dart';
 import 'models/course_material.dart';
+import 'models/course_rating.dart';
 import 'models/course_video.dart';
 import 'models/live_class.dart';
+import 'rating_service.dart';
 import 'submission_service.dart';
 import 'submit_assignment_page.dart';
 import 'video_player_page.dart';
+import 'widgets/rating_stars.dart';
 import 'widgets/status_chip.dart';
 
 /// Students can join a class this long before it starts...
 const _joinEarly = Duration(minutes: 10);
-
 /// ...and until this long after it starts (no end time is stored for a class).
 const _classWindow = Duration(hours: 3);
 
@@ -49,12 +52,19 @@ class _StudentCoursePageState extends State<StudentCoursePage> {
   final _assignmentService = AssignmentService();
   final _liveClassService = LiveClassService();
   final _submissionService = SubmissionService();
+  final _ratingService = RatingService();
 
   List<CourseVideo> _videos = [];
   List<CourseMaterial> _materials = [];
   List<Assignment> _assignments = [];
   List<LiveClass> _liveClasses = [];
   Map<String, AssignmentSubmission> _submissions = {};
+  List<CourseRating> _ratings = [];
+
+  final _reviewController = TextEditingController();
+  int _myStars = 0;
+  bool _hasMyRating = false;
+  bool _isSubmittingReview = false;
 
   bool _isLoading = true;
   String? _error;
@@ -65,6 +75,12 @@ class _StudentCoursePageState extends State<StudentCoursePage> {
     _loadAll();
   }
 
+  @override
+  void dispose() {
+    _reviewController.dispose();
+    super.dispose();
+  }
+
   Future<void> _loadAll() async {
     try {
       final results = await Future.wait([
@@ -72,17 +88,23 @@ class _StudentCoursePageState extends State<StudentCoursePage> {
         _courseService.fetchMaterials(widget.course.id),
         _assignmentService.fetchAssignments(widget.course.id),
         _liveClassService.fetchLiveClasses(widget.course.id),
+        _ratingService.fetchRatings(widget.course.id),
       ]);
       final assignments = results[2] as List<Assignment>;
       final submissions = await _submissionService
           .fetchMySubmissions(assignments.map((a) => a.id).toList());
+      final myRating = await _ratingService.fetchMyRating(widget.course.id);
       if (!mounted) return;
       setState(() {
         _videos = results[0] as List<CourseVideo>;
         _materials = results[1] as List<CourseMaterial>;
         _assignments = assignments;
         _liveClasses = results[3] as List<LiveClass>;
+        _ratings = results[4] as List<CourseRating>;
         _submissions = submissions;
+        _hasMyRating = myRating != null;
+        _myStars = myRating?.rating ?? 0;
+        _reviewController.text = myRating?.review ?? '';
         _isLoading = false;
         _error = null;
       });
@@ -122,8 +144,186 @@ class _StudentCoursePageState extends State<StudentCoursePage> {
     if (changed == true) _loadAll();
   }
 
-  // ---------- Tabs ----------
+  // ---------- Ratings & Reviews ----------
 
+  Future<void> _submitReview() async {
+    if (_myStars == 0) {
+      _showMessage('Tap a star to rate this course first.');
+      return;
+    }
+    setState(() => _isSubmittingReview = true);
+    try {
+      await _ratingService.submitRating(
+        courseId: widget.course.id,
+        rating: _myStars,
+        review: _reviewController.text.trim().isEmpty
+            ? null
+            : _reviewController.text.trim(),
+      );
+      if (!mounted) return;
+      _showMessage(_hasMyRating ? 'Review updated.' : 'Thanks for your review!');
+      await _loadAll();
+    } catch (e) {
+      _showMessage('Could not save your review. Try again.');
+    } finally {
+      if (mounted) setState(() => _isSubmittingReview = false);
+    }
+  }
+
+  Future<void> _deleteReview() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Remove your review?'),
+        content: const Text('This will delete your rating and review for this course.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    try {
+      await _ratingService.deleteMyRating(widget.course.id);
+      if (!mounted) return;
+      setState(() {
+        _myStars = 0;
+        _hasMyRating = false;
+        _reviewController.clear();
+      });
+      _showMessage('Review removed.');
+      _loadAll();
+    } catch (e) {
+      _showMessage('Could not remove your review.');
+    }
+  }
+
+  double get _averageRating {
+    if (_ratings.isEmpty) return 0;
+    final sum = _ratings.fold<int>(0, (total, r) => total + r.rating);
+    return sum / _ratings.length;
+  }
+
+  Widget _reviewsTab() {
+    return RefreshIndicator(
+      onRefresh: _loadAll,
+      child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.all(16),
+        children: [
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    _hasMyRating ? 'Your review' : 'Rate this course',
+                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                  ),
+                  const SizedBox(height: 10),
+                  RatingInput(
+                    rating: _myStars,
+                    onChanged: (value) => setState(() => _myStars = value),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: _reviewController,
+                    maxLines: 3,
+                    decoration: const InputDecoration(
+                      hintText: 'Share a short review (optional)',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: ElevatedButton(
+                          onPressed: _isSubmittingReview ? null : _submitReview,
+                          child: _isSubmittingReview
+                              ? const SizedBox(
+                                  height: 18,
+                                  width: 18,
+                                  child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                                )
+                              : Text(_hasMyRating ? 'Update review' : 'Submit review'),
+                        ),
+                      ),
+                      if (_hasMyRating) ...[
+                        const SizedBox(width: 10),
+                        IconButton(
+                          onPressed: _deleteReview,
+                          icon: const Icon(Icons.delete_outline, color: Colors.red),
+                        ),
+                      ],
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 20),
+          Row(
+            children: [
+              Text(
+                'All reviews',
+                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(width: 10),
+              if (_ratings.isNotEmpty) ...[
+                RatingStars(rating: _averageRating, size: 15),
+                const SizedBox(width: 6),
+                Text(
+                  '${_averageRating.toStringAsFixed(1)} (${_ratings.length})',
+                  style: TextStyle(color: AppColors.textMuted, fontSize: 13),
+                ),
+              ],
+            ],
+          ),
+          const SizedBox(height: 10),
+          if (_ratings.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 16),
+              child: Text('No reviews yet. Be the first!', style: TextStyle(color: AppColors.textMuted)),
+            )
+          else
+            ..._ratings.map((r) => Card(
+                  margin: const EdgeInsets.only(bottom: 8),
+                  child: Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                r.studentName,
+                                style: const TextStyle(fontWeight: FontWeight.w700),
+                              ),
+                            ),
+                            RatingStars(rating: r.rating.toDouble(), size: 15),
+                          ],
+                        ),
+                        if (r.review != null && r.review!.trim().isNotEmpty) ...[
+                          const SizedBox(height: 6),
+                          Text(r.review!, style: TextStyle(color: AppColors.textMuted)),
+                        ],
+                      ],
+                    ),
+                  ),
+                )),
+        ],
+      ),
+    );
+  }
+
+  // ---------- Tabs ----------
   Widget _tabList({required List<Widget> children, required String emptyText, required IconData emptyIcon}) {
     return RefreshIndicator(
       onRefresh: _loadAll,
@@ -196,7 +396,6 @@ class _StudentCoursePageState extends State<StudentCoursePage> {
             ? b.scheduledAt.compareTo(a.scheduledAt)
             : a.scheduledAt.compareTo(b.scheduledAt);
       });
-
     return _tabList(
       emptyText: 'No live classes scheduled',
       emptyIcon: Icons.videocam_outlined,
@@ -208,7 +407,6 @@ class _StudentCoursePageState extends State<StudentCoursePage> {
     final state = _stateOf(liveClass);
     final isLiveNow =
         state == _LiveState.joinable && !DateTime.now().isBefore(liveClass.scheduledAt);
-
     final String chipLabel;
     final Color chipColor;
     switch (state) {
@@ -222,7 +420,6 @@ class _StudentCoursePageState extends State<StudentCoursePage> {
         chipLabel = 'Ended';
         chipColor = AppColors.textMuted;
     }
-
     return Card(
       margin: const EdgeInsets.only(bottom: 10),
       child: Padding(
@@ -294,7 +491,6 @@ class _StudentCoursePageState extends State<StudentCoursePage> {
       label = 'Pending';
       color = Colors.orange.shade800;
     }
-
     return Card(
       margin: const EdgeInsets.only(bottom: 8),
       child: ListTile(
@@ -319,7 +515,7 @@ class _StudentCoursePageState extends State<StudentCoursePage> {
   @override
   Widget build(BuildContext context) {
     return DefaultTabController(
-      length: 4,
+      length: 5,
       child: Scaffold(
         appBar: AppBar(
           title: Text(widget.course.title),
@@ -331,6 +527,7 @@ class _StudentCoursePageState extends State<StudentCoursePage> {
               Tab(text: 'PDFs'),
               Tab(text: 'Live Classes'),
               Tab(text: 'Assignments'),
+              Tab(text: 'Reviews'),
             ],
           ),
         ),
@@ -361,6 +558,7 @@ class _StudentCoursePageState extends State<StudentCoursePage> {
                       _materialsTab(),
                       _liveTab(),
                       _assignmentsTab(),
+                      _reviewsTab(),
                     ],
                   ),
       ),

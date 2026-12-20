@@ -6,6 +6,7 @@ import 'forgot_password_page.dart';
 import 'register_page.dart';
 import 'validators.dart';
 import 'verify_email_page.dart';
+import 'widgets/auth_layout.dart';
 import 'widgets/loading_button.dart';
 
 class LoginPage extends StatefulWidget {
@@ -62,7 +63,7 @@ class _LoginPageState extends State<LoginPage> {
     }
   }
 
-  // Notun code pathiye verify page-e niye jabe
+  // Sends a new code and opens the verify page
   Future<void> _sendCodeAndVerify() async {
     final email = _emailController.text.trim();
     try {
@@ -79,103 +80,99 @@ class _LoginPageState extends State<LoginPage> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      body: SafeArea(
-        child: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 40),
-            child: Form(
-              key: _formKey,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Container(
-                    height: 76,
-                    width: 76,
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      color: AppColors.primary,
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    child: const Icon(Icons.menu_book_rounded, color: Colors.white, size: 36),
+    return AuthLayout(
+      title: 'Welcome back',
+      subtitle: 'Log in to continue learning',
+      child: Form(
+        key: _formKey,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TextFormField(
+              controller: _emailController,
+              keyboardType: TextInputType.emailAddress,
+              decoration: const InputDecoration(labelText: 'Email'),
+              validator: Validators.email,
+            ),
+            const SizedBox(height: 14),
+            TextFormField(
+              controller: _passwordController,
+              obscureText: _hidePassword,
+              decoration: InputDecoration(
+                labelText: 'Password',
+                suffixIcon: IconButton(
+                  icon: Icon(
+                    _hidePassword ? Icons.visibility_off_outlined : Icons.visibility_outlined,
                   ),
-                  const SizedBox(height: 20),
-                  const Text(
-                    'Welcome back',
-                    style: TextStyle(fontSize: 26, fontWeight: FontWeight.w700),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    'Log in to continue learning',
-                    style: TextStyle(color: AppColors.textMuted, fontSize: 15),
-                  ),
-                  const SizedBox(height: 32),
-                  TextFormField(
-                    controller: _emailController,
-                    keyboardType: TextInputType.emailAddress,
-                    decoration: const InputDecoration(
-                      labelText: 'Email',
-                      prefixIcon: Icon(Icons.email_outlined),
-                    ),
-                    validator: Validators.email,
-                  ),
-                  const SizedBox(height: 14),
-                  TextFormField(
-                    controller: _passwordController,
-                    obscureText: _hidePassword,
-                    decoration: InputDecoration(
-                      labelText: 'Password',
-                      prefixIcon: const Icon(Icons.lock_outline),
-                      suffixIcon: IconButton(
-                        icon: Icon(_hidePassword ? Icons.visibility_off : Icons.visibility),
-                        onPressed: () => setState(() => _hidePassword = !_hidePassword),
-                      ),
-                    ),
-                    validator: (value) =>
-                        (value == null || value.isEmpty) ? 'Please enter your password' : null,
-                  ),
-                  Align(
-                    alignment: Alignment.centerRight,
-                    child: TextButton(
-                      onPressed: () {
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(builder: (_) => const ForgotPasswordPage()),
-                        );
-                      },
-                      child: const Text('Forgot password?'),
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  LoadingButton(label: 'Log In', isLoading: _isLoading, onPressed: _login),
-                  if (_needsVerification)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 6),
-                      child: TextButton(
-                        onPressed: _sendCodeAndVerify,
-                        child: const Text('Send verification code'),
-                      ),
-                    ),
-                  const SizedBox(height: 10),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Text("Don't have an account?", style: TextStyle(color: AppColors.textMuted)),
-                      TextButton(
-                        onPressed: () {
-                          Navigator.push(
-                            context,
-                            MaterialPageRoute(builder: (_) => const RegisterPage()),
-                          );
-                        },
-                        child: const Text('Register'),
-                      ),
-                    ],
-                  ),
-                ],
+                  onPressed: () => setState(() => _hidePassword = !_hidePassword),
+                ),
+              ),
+              validator: (value) =>
+                  (value == null || value.isEmpty) ? 'Please enter your password' : null,
+            ),
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton(
+                onPressed: () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (_) => const ForgotPasswordPage()),
+                  );
+                },
+                child: const Text('Forgot password?'),
               ),
             ),
-          ),
+            const SizedBox(height: 4),
+            LoadingButton(label: 'Log In', isLoading: _isLoading, onPressed: _login),
+            if (_needsVerification)
+              Container(
+                margin: const EdgeInsets.only(top: 14),
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: AppColors.accent.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: AppColors.accent.withValues(alpha: 0.5)),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Your email is not verified yet.',
+                      style: TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                    const SizedBox(height: 4),
+                    const Text(
+                      'We can send you a new code to confirm it.',
+                      style: TextStyle(color: AppColors.textMuted),
+                    ),
+                    const SizedBox(height: 4),
+                    TextButton(
+                      onPressed: _sendCodeAndVerify,
+                      child: const Text('Send verification code'),
+                    ),
+                  ],
+                ),
+              ),
+            const SizedBox(height: 20),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                const Text(
+                  "Don't have an account?",
+                  style: TextStyle(color: AppColors.textMuted),
+                ),
+                TextButton(
+                  onPressed: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(builder: (_) => const RegisterPage()),
+                    );
+                  },
+                  child: const Text('Register'),
+                ),
+              ],
+            ),
+          ],
         ),
       ),
     );

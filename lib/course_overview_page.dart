@@ -1,9 +1,15 @@
 import 'package:flutter/material.dart';
+
 import 'app_theme.dart';
 import 'models/course.dart';
+import 'models/course_rating.dart';
+import 'models/teacher_profile.dart';
 import 'payment_gateway_page.dart';
 import 'payment_service.dart';
+import 'profile_service.dart';
+import 'rating_service.dart';
 import 'student_course_page.dart';
+import 'widgets/rating_stars.dart';
 
 /// What a student sees before buying: details + the Buy button.
 class CourseOverviewPage extends StatefulWidget {
@@ -22,7 +28,54 @@ class CourseOverviewPage extends StatefulWidget {
 
 class _CourseOverviewPageState extends State<CourseOverviewPage> {
   final _paymentService = PaymentService();
+  final _ratingService = RatingService();
+  final _profileService = ProfileService();
   bool _isWorking = false;
+  List<CourseRating> _ratings = [];
+  bool _isLoadingRatings = true;
+  TeacherProfile? _teacher;
+  bool _isLoadingTeacher = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadRatings();
+    _loadTeacher();
+  }
+
+  Future<void> _loadRatings() async {
+    try {
+      final ratings = await _ratingService.fetchRatings(widget.course.id);
+      if (!mounted) return;
+      setState(() {
+        _ratings = ratings;
+        _isLoadingRatings = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _isLoadingRatings = false);
+    }
+  }
+
+  Future<void> _loadTeacher() async {
+    try {
+      final teacher = await _profileService.fetchTeacherProfile(widget.course.teacherId);
+      if (!mounted) return;
+      setState(() {
+        _teacher = teacher;
+        _isLoadingTeacher = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _isLoadingTeacher = false);
+    }
+  }
+
+  double get _averageRating {
+    if (_ratings.isEmpty) return 0;
+    final sum = _ratings.fold<int>(0, (total, r) => total + r.rating);
+    return sum / _ratings.length;
+  }
 
   void _showMessage(String message) {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
@@ -42,23 +95,25 @@ class _CourseOverviewPageState extends State<CourseOverviewPage> {
     try {
       final start = await _paymentService.startPayment(widget.course.id);
       if (!mounted) return;
-
       if (start.isFree) {
         _goToCourse('You are enrolled!');
         return;
       }
-
       final result = await Navigator.push<PaymentResult>(
         context,
         MaterialPageRoute(builder: (_) => PaymentGatewayPage(start: start)),
       );
       if (!mounted) return;
-
       switch (result?.outcome ?? PaymentOutcome.cancelled) {
         case PaymentOutcome.success:
           _goToCourse('Payment successful. Welcome to the course!');
         case PaymentOutcome.failed:
           _showMessage(result?.message ?? 'Payment failed. Please try again.');
+        case PaymentOutcome.pending:
+          _showMessage(
+            result?.message ??
+                'Your payment is still being processed. Check My Courses shortly.',
+          );
         case PaymentOutcome.cancelled:
           _showMessage('Payment cancelled.');
       }
@@ -76,7 +131,6 @@ class _CourseOverviewPageState extends State<CourseOverviewPage> {
     final course = widget.course;
     final isFree = course.price == 0;
     final priceText = isFree ? 'Free' : '৳${course.price.toStringAsFixed(0)}';
-
     return Scaffold(
       appBar: AppBar(title: const Text('Course Details')),
       body: ListView(
@@ -103,14 +157,39 @@ class _CourseOverviewPageState extends State<CourseOverviewPage> {
             style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700),
           ),
           const SizedBox(height: 8),
-          Text(
-            priceText,
-            style: const TextStyle(
-              fontSize: 20,
-              fontWeight: FontWeight.w700,
-              color: AppColors.primary,
-            ),
+          Row(
+            children: [
+              Text(
+                priceText,
+                style: const TextStyle(
+                  fontSize: 20,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.primary,
+                ),
+              ),
+              if (!_isLoadingRatings && _ratings.isNotEmpty) ...[
+                const SizedBox(width: 14),
+                RatingStars(rating: _averageRating, size: 16),
+                const SizedBox(width: 6),
+                Text(
+                  '${_averageRating.toStringAsFixed(1)} (${_ratings.length})',
+                  style: TextStyle(color: AppColors.textMuted, fontSize: 13),
+                ),
+              ],
+            ],
           ),
+          const SizedBox(height: 20),
+          if (_isLoadingTeacher)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 8),
+              child: SizedBox(
+                height: 18,
+                width: 18,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+            )
+          else if (_teacher != null)
+            _InstructorCard(teacher: _teacher!),
           const SizedBox(height: 18),
           const Text(
             'About this course',
@@ -128,6 +207,24 @@ class _CourseOverviewPageState extends State<CourseOverviewPage> {
           const _Perk(icon: Icons.picture_as_pdf_outlined, text: 'Downloadable PDF materials'),
           const _Perk(icon: Icons.videocam_outlined, text: 'Live classes with your teacher'),
           const _Perk(icon: Icons.assignment_outlined, text: 'Assignments you can submit in the app'),
+          const SizedBox(height: 26),
+          const Text(
+            'Ratings & Reviews',
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: 10),
+          if (_isLoadingRatings)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 12),
+              child: Center(child: CircularProgressIndicator()),
+            )
+          else if (_ratings.isEmpty)
+            Text(
+              'No reviews yet. Students will see reviews here once buyers rate this course.',
+              style: TextStyle(color: AppColors.textMuted),
+            )
+          else
+            ..._ratings.map((r) => _ReviewTile(rating: r)),
         ],
       ),
       bottomNavigationBar: SafeArea(
@@ -152,7 +249,7 @@ class _CourseOverviewPageState extends State<CourseOverviewPage> {
               if (!isFree) ...[
                 const SizedBox(height: 6),
                 Text(
-                  'Secure payment via SSLCommerz (bKash, cards and more)',
+                  'Secure payment via ShurjoPay (bKash, Nagad, cards and more)',
                   style: TextStyle(color: AppColors.textMuted, fontSize: 12),
                 ),
               ],
@@ -167,6 +264,7 @@ class _CourseOverviewPageState extends State<CourseOverviewPage> {
 class _Perk extends StatelessWidget {
   final IconData icon;
   final String text;
+
   const _Perk({required this.icon, required this.text});
 
   @override
@@ -179,6 +277,100 @@ class _Perk extends StatelessWidget {
           const SizedBox(width: 10),
           Expanded(child: Text(text)),
         ],
+      ),
+    );
+  }
+}
+
+class _InstructorCard extends StatelessWidget {
+  final TeacherProfile teacher;
+
+  const _InstructorCard({required this.teacher});
+
+  @override
+  Widget build(BuildContext context) {
+    final subtitleParts = [
+      if (teacher.title != null && teacher.title!.trim().isNotEmpty) teacher.title!.trim(),
+      if (teacher.workplace != null && teacher.workplace!.trim().isNotEmpty) teacher.workplace!.trim(),
+    ];
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            CircleAvatar(
+              radius: 24,
+              backgroundColor: AppColors.primary.withValues(alpha: 0.12),
+              child: Text(
+                teacher.fullName.isNotEmpty ? teacher.fullName[0].toUpperCase() : '?',
+                style: const TextStyle(fontWeight: FontWeight.w700, color: AppColors.primary),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    teacher.fullName,
+                    style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
+                  ),
+                  if (subtitleParts.isNotEmpty) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      subtitleParts.join(' · '),
+                      style: TextStyle(color: AppColors.textMuted, fontSize: 13),
+                    ),
+                  ],
+                  if (teacher.bio != null && teacher.bio!.trim().isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      teacher.bio!,
+                      style: TextStyle(color: AppColors.textMuted, fontSize: 13, height: 1.3),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ReviewTile extends StatelessWidget {
+  final CourseRating rating;
+
+  const _ReviewTile({required this.rating});
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      margin: const EdgeInsets.only(bottom: 8),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    rating.studentName,
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                ),
+                RatingStars(rating: rating.rating.toDouble(), size: 15),
+              ],
+            ),
+            if (rating.review != null && rating.review!.trim().isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Text(rating.review!, style: TextStyle(color: AppColors.textMuted)),
+            ],
+          ],
+        ),
       ),
     );
   }

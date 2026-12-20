@@ -7,7 +7,8 @@ class PaymentException implements Exception {
   String toString() => message;
 }
 
-enum PaymentOutcome { success, failed, cancelled }
+/// pending = the gateway has not reported a payment yet (keep waiting).
+enum PaymentOutcome { success, failed, cancelled, pending }
 
 class PaymentResult {
   final PaymentOutcome outcome;
@@ -29,8 +30,8 @@ class PaymentStart {
   });
 }
 
-/// Talks to the "sslcommerz-payment" Supabase Edge Function.
-/// The gateway secrets live only on the server, never in the app.
+/// Talks to the "shurjopay-payment" Supabase Edge Function.
+/// The gateway login lives only on the server, never in the app.
 class PaymentService {
   final SupabaseClient _client = Supabase.instance.client;
 
@@ -47,18 +48,28 @@ class PaymentService {
 
   Future<PaymentResult> confirmPayment(String paymentId) async {
     final data = await _invoke({'action': 'execute', 'paymentId': paymentId});
-    if (data['status'] == 'completed') {
+    final status = data['status'];
+    final message = data['message'] as String?;
+    if (status == 'completed') {
       return const PaymentResult(PaymentOutcome.success);
+    }
+    if (status == 'pending') {
+      return PaymentResult(
+        PaymentOutcome.pending,
+        message ?? 'We have not received your payment yet.',
+      );
     }
     return PaymentResult(
       PaymentOutcome.failed,
-      (data['message'] as String?) ?? 'Payment was not completed.',
+      message ?? 'Payment was not completed.',
     );
   }
 
   Future<Map<String, dynamic>> _invoke(Map<String, dynamic> body) async {
     try {
-      final res = await _client.functions.invoke('sslcommerz-payment', body: body);
+      final res = await _client.functions
+          .invoke('shurjopay-payment', body: body)
+          .timeout(const Duration(seconds: 25));
       final data = res.data;
       if (data is Map<String, dynamic>) return data;
       throw PaymentException('Unexpected response from payment service.');
@@ -68,6 +79,12 @@ class PaymentService {
           ? details['error'] as String
           : 'Payment service error (${e.status}).';
       throw PaymentException(message);
+    } on PaymentException {
+      rethrow;
+    } catch (_) {
+      throw PaymentException(
+        'The payment service did not respond. Please check your connection and try again.',
+      );
     }
   }
 }

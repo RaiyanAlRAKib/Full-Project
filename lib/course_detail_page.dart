@@ -1,19 +1,24 @@
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
+
 import 'app_theme.dart';
 import 'assignment_service.dart';
 import 'course_service.dart';
 import 'create_assignment_page.dart';
 import 'date_utils.dart';
+import 'enrolled_students_page.dart';
 import 'live_class_service.dart';
 import 'models/assignment.dart';
 import 'models/course.dart';
+import 'models/course_rating.dart';
 import 'models/course_video.dart';
 import 'models/course_material.dart';
 import 'models/live_class.dart';
+import 'rating_service.dart';
 import 'schedule_live_class_page.dart';
 import 'video_player_page.dart';
+import 'widgets/rating_stars.dart';
 
 class CourseDetailPage extends StatefulWidget {
   final Course course;
@@ -27,11 +32,14 @@ class _CourseDetailPageState extends State<CourseDetailPage> {
   final _courseService = CourseService();
   final _assignmentService = AssignmentService();
   final _liveClassService = LiveClassService();
+  final _ratingService = RatingService();
 
   List<CourseVideo> _videos = [];
   List<CourseMaterial> _materials = [];
   List<Assignment> _assignments = [];
   List<LiveClass> _liveClasses = [];
+  List<CourseRating> _ratings = [];
+
   bool _isLoadingContent = true;
   bool _isUploadingVideo = false;
   bool _isUploadingMaterial = false;
@@ -40,6 +48,7 @@ class _CourseDetailPageState extends State<CourseDetailPage> {
   void initState() {
     super.initState();
     _loadContent();
+    _loadRatings();
   }
 
   Future<void> _loadContent() async {
@@ -64,6 +73,22 @@ class _CourseDetailPageState extends State<CourseDetailPage> {
       setState(() => _isLoadingContent = false);
       _showMessage('Failed to load course content.');
     }
+  }
+
+  Future<void> _loadRatings() async {
+    try {
+      final ratings = await _ratingService.fetchRatings(widget.course.id);
+      if (!mounted) return;
+      setState(() => _ratings = ratings);
+    } catch (e) {
+      // Non-critical — the rest of the page still works if this fails.
+    }
+  }
+
+  double get _averageRating {
+    if (_ratings.isEmpty) return 0;
+    final sum = _ratings.fold<int>(0, (total, r) => total + r.rating);
+    return sum / _ratings.length;
   }
 
   void _showMessage(String message) {
@@ -119,14 +144,11 @@ class _CourseDetailPageState extends State<CourseDetailPage> {
   Future<void> _addVideo() async {
     final files = await FilePicker.pickFiles(type: FileType.video);
     if (files.isEmpty) return;
-
     final file = files.first;
     final bytes = await file.readAsBytes();
-
     final defaultTitle = file.name.split('.').first;
     final title = await _promptTitle(defaultTitle);
     if (title == null || title.isEmpty) return;
-
     setState(() => _isUploadingVideo = true);
     try {
       await _courseService.addVideo(
@@ -160,14 +182,11 @@ class _CourseDetailPageState extends State<CourseDetailPage> {
       allowedExtensions: ['pdf'],
     );
     if (files.isEmpty) return;
-
     final file = files.first;
     final bytes = await file.readAsBytes();
-
     final defaultTitle = file.name.split('.').first;
     final title = await _promptTitle(defaultTitle);
     if (title == null || title.isEmpty) return;
-
     setState(() => _isUploadingMaterial = true);
     try {
       await _courseService.addMaterial(
@@ -196,7 +215,6 @@ class _CourseDetailPageState extends State<CourseDetailPage> {
   }
 
   // ---------- Assignments ----------
-
   Future<void> _addAssignment() async {
     final created = await Navigator.push<bool>(
       context,
@@ -244,7 +262,6 @@ class _CourseDetailPageState extends State<CourseDetailPage> {
   }
 
   // ---------- Live classes ----------
-
   Future<void> _scheduleLiveClass() async {
     final created = await Navigator.push<bool>(
       context,
@@ -343,8 +360,70 @@ class _CourseDetailPageState extends State<CourseDetailPage> {
                   '৳${course.price.toStringAsFixed(0)}',
                   style: const TextStyle(fontWeight: FontWeight.w700, color: AppColors.primary, fontSize: 16),
                 ),
+                const SizedBox(height: 16),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    onPressed: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => EnrolledStudentsPage(course: course),
+                      ),
+                    ),
+                    icon: const Icon(Icons.groups_outlined),
+                    label: const Text('View enrolled students'),
+                  ),
+                ),
                 const SizedBox(height: 28),
-
+                // ----- Ratings & Reviews -----
+                Row(
+                  children: [
+                    const Text(
+                      'Ratings & Reviews',
+                      style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+                    ),
+                    const SizedBox(width: 10),
+                    if (_ratings.isNotEmpty) ...[
+                      RatingStars(rating: _averageRating, size: 15),
+                      const SizedBox(width: 6),
+                      Text(
+                        '${_averageRating.toStringAsFixed(1)} (${_ratings.length})',
+                        style: TextStyle(color: AppColors.textMuted, fontSize: 13),
+                      ),
+                    ],
+                  ],
+                ),
+                const SizedBox(height: 8),
+                if (_ratings.isEmpty)
+                  _emptyText('No reviews yet')
+                else
+                  ..._ratings.map((r) => Card(
+                        margin: const EdgeInsets.only(bottom: 8),
+                        child: Padding(
+                          padding: const EdgeInsets.all(14),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      r.studentName,
+                                      style: const TextStyle(fontWeight: FontWeight.w700),
+                                    ),
+                                  ),
+                                  RatingStars(rating: r.rating.toDouble(), size: 15),
+                                ],
+                              ),
+                              if (r.review != null && r.review!.trim().isNotEmpty) ...[
+                                const SizedBox(height: 6),
+                                Text(r.review!, style: TextStyle(color: AppColors.textMuted)),
+                              ],
+                            ],
+                          ),
+                        ),
+                      )),
+                const SizedBox(height: 24),
                 // ----- Live classes -----
                 _sectionHeader(
                   title: 'Live Classes',
@@ -374,9 +453,7 @@ class _CourseDetailPageState extends State<CourseDetailPage> {
                           ),
                         ),
                       )),
-
                 const SizedBox(height: 24),
-
                 // ----- Assignments -----
                 _sectionHeader(
                   title: 'Assignments',
@@ -406,9 +483,7 @@ class _CourseDetailPageState extends State<CourseDetailPage> {
                           ),
                         ),
                       )),
-
                 const SizedBox(height: 24),
-
                 // ----- Videos -----
                 _sectionHeader(
                   title: 'Videos',
@@ -431,9 +506,7 @@ class _CourseDetailPageState extends State<CourseDetailPage> {
                           ),
                         ),
                       )),
-
                 const SizedBox(height: 24),
-
                 // ----- PDF materials -----
                 _sectionHeader(
                   title: 'PDF Materials',

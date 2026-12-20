@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+
+import 'notification_service.dart';
 import 'student_home.dart';
 import 'teacher_home.dart';
 
@@ -13,11 +15,21 @@ class AuthService {
     required String email,
     required String password,
     required String role,
+    String? title,
+    String? workplace,
+    String? bio,
   }) async {
+    final data = <String, dynamic>{'full_name': fullName, 'role': role};
+    // Only teachers send these — the trigger leaves them null for students.
+    if (role == 'teacher') {
+      data['title'] = title;
+      data['workplace'] = workplace;
+      data['bio'] = bio;
+    }
     return await _client.auth.signUp(
       email: email,
       password: password,
-      data: {'full_name': fullName, 'role': role},
+      data: data,
     );
   }
 
@@ -59,6 +71,8 @@ class AuthService {
   }
 
   Future<void> logout() async {
+    // Must happen while still logged in, or the delete is rejected.
+    await NotificationService.unregisterCurrentDevice();
     await _client.auth.signOut();
   }
 
